@@ -91,15 +91,41 @@ app.post('/iclock/registry', (req, res) => {
 // ==========================================
 // 3. PUSH SESSION
 // ==========================================
-app.get('/iclock/push', (req, res) => {
-  const pushConfig =
-    "ServerName=NodeADMS\r\n" +
-    "TransTables=User Transaction\r\n" +
-    "Realtime=1\r\n" +
-    `SessionID=${sessionToken}\r\n` +
-    "TimeoutSec=10\r\n";
+app.get('/iclock/cdata', (req, res) => {
+  const sn = req.query.SN;
+  const options = req.query.options;
+  const devicePushVer = req.query.pushver || '3.1.1';   // use what the device sends
 
-  return sendZK(res, pushConfig);
+  if (options === 'all') {
+    console.log(`🔌 Handshake from SN: ${sn} (ver ${devicePushVer})`);
+
+    const responseConfig = [
+      "registry=ok",
+      "RegistryCode=1234567890",          // ✅ proper registration code
+      `ServerVersion=${devicePushVer}`,   // ✅ matches device version
+      "ServerName=NodeADMS",
+      `PushVersion=${devicePushVer}`,     // ✅ correct key name
+      "GetRequestDelay=3",
+      "ErrorDelay=3",
+      "TransTimes=00:00;23:59",
+      "TransInterval=1",
+      "TransFlag=1111111111",
+      "Realtime=1",
+      "Encrypt=0"
+    ].join("\r\n") + "\r\n";
+
+    const respBuffer = Buffer.from(responseConfig, 'utf8');
+
+    res.writeHead(200, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Content-Length': respBuffer.length,   // ✅ important
+      'Connection': 'close'
+    });
+    return res.end(respBuffer);
+  }
+
+  res.writeHead(200, { 'Content-Type': 'text/plain', 'Connection': 'close' });
+  res.end('OK');
 });
 
 // ==========================================
@@ -111,25 +137,30 @@ app.get('/iclock/getrequest', (req, res) => {
   if (!registrationPushed) {
     console.log(`🎯 Sending user to device ${sn}`);
 
-    const cmd =
-      "C:201:DATA UPDATE tablename=user\r\n" +
-      `pin=${NEW_USER.id},` +
-      `name=${NEW_USER.name.replace(/\s/g, '')},` +
-      `firstname=${NEW_USER.name.replace(/\s/g, '')},` +
-      `lastname=,` +
-      `cardno=${NEW_USER.cardNo},` +
-      `deptid=1,` +
-      `group=1,` +
-      `privilege=${NEW_USER.privilege}\n`;
+    // Fields must be TAB-separated, and the data line must end with \r\n
+    const dataFields = [
+      `pin=${NEW_USER.id}`,
+      `name=${NEW_USER.name.replace(/\s/g, '')}`,
+      `firstname=${NEW_USER.name.replace(/\s/g, '')}`,
+      `lastname=`,
+      `cardno=${NEW_USER.cardNo}`,
+      `deptid=1`,
+      `group=1`,
+      `privilege=${NEW_USER.privilege}`
+    ].join('\t');   // ← TAB separator
 
+    const cmd = 
+      "C:201:DATA UPDATE tablename=user\r\n" +
+      dataFields + "\r\n";   // ← \r\n at the end
+
+    console.log('📤 Command sent:\n' + cmd.replace(/\t/g, '\\t').replace(/\r/g, '\\r').replace(/\n/g, '\\n'));
     registrationPushed = true;
 
-    return sendZK(res, cmd); // 🔥 FIXED: actually send command
+    return sendZK(res, cmd);
   }
 
   return sendZK(res, "OK");
 });
-
 // ==========================================
 // 5. DEVICE RESPONSE
 // ==========================================
